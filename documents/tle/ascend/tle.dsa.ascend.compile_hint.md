@@ -27,7 +27,7 @@
     <td>ptr</td>
     <td>tensor</td>
     <td>是</td>
-    <td>目标张量的指针。</td>
+    <td>目标 Triton 张量或指针；具体要求由 <code>hint_name</code> 决定。</td>
   </tr>
   <tr>
     <td>hint_name</td>
@@ -52,6 +52,24 @@
 - `hint_name` 为预定义的字符串常量，需根据编译器支持的提示类型传入。
 - `ptr` 必须为合法的 Triton 张量对象。
 - `hint_val` 为可选参数，根据 `hint_name` 决定是否需要传入。
+
+## 3.1 l2_cache_mode（910B、910C、950）
+
+在 Ascend 910B、910C 和 950 后端上，`l2_cache_mode` 是编译器/后端使用的地址编码提示，支持实际访问 GM 的 load 和 store 指针。新代码优先使用 `tl.load/store(..., cache_modifier=".l2_disable")`，详细语义见 [L2 Cache 中文文档](tle.dsa.ascend.l2_cache.md)（[English](tle.dsa.ascend.l2_cache_en.md)）。
+
+- 必须把 hint 放在实际的 GM 输入指针表达式上、并且放在对应的 `tl.load` 之前。例如：<br><code>x_gm = x_ptr + offsets<br>tl.compile_hint(x_gm, "l2_cache_mode", tle.dsa.ascend.L2_CACHE_MODE_DISABLE)<br>x = tl.load(x_gm, mask=mask, other=0.0)</code>
+- `L2_CACHE_MODE_NORMAL = 0`：正常 L2 cache 行为。
+- `L2_CACHE_MODE_DISABLE = 4`：禁用 L2 cache。
+- 这两个值是编译器/后端编码值，不是 AscendC <code>CacheMode</code> 枚举的数值。
+- 支持恰好一个 GM endpoint 的数据搬运，包括 GM → UB、GM → L1/CBUF 和 UB/L1/CC → GM；不要把 hint 放在 load 结果 tensor 上。local → local 和 GM → GM 不支持。
+
+示例：
+
+<table>
+  <tr>
+    <td>Python<br>x_gm = x_ptr + offsets<br>tl.compile_hint(x_gm, "l2_cache_mode", tle.dsa.ascend.L2_CACHE_MODE_DISABLE)<br>x = tl.load(x_gm, mask=mask, other=0.0)</td>
+  </tr>
+</table>
 
 # 4. 示例：disable_bubble_up 提示
 

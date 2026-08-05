@@ -52,11 +52,16 @@ void init_tle_dsa_ir(py::module &&m) {
       // Add copy op
       .def("create_dsa_copy",
            [](TritonOpBuilder &self, Value &src, Value &dst,
-              std::vector<Value> &shape, bool inter_no_alias) -> void {
+              std::vector<Value> &shape, bool inter_no_alias,
+              bool l2_disable) -> void {
              auto copyOp = self.create<triton::tle::DSACopyOp>(src, dst, shape);
              if (inter_no_alias) {
                copyOp->setAttr("inter_no_alias",
                                self.getBuilder().getBoolAttr(true));
+             }
+             if (l2_disable) {
+               copyOp->setAttr("l2_cache_mode",
+                               self.getBuilder().getI32IntegerAttr(4));
              }
            })
       // Add op

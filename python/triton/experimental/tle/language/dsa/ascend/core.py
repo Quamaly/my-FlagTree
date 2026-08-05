@@ -8,6 +8,10 @@ L0A = ascend_address_space.L0A
 L0B = ascend_address_space.L0B
 L0C = ascend_address_space.L0C
 
+# Compiler/backend encodings; these are not AscendC CacheMode enum numeric values.
+L2_CACHE_MODE_NORMAL = 0
+L2_CACHE_MODE_DISABLE = 4
+
 sub_vec_id = sub_vec_id
 sub_vec_num = sub_vec_num
 sync_block_set = sync_block_set

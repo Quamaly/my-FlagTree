@@ -49,7 +49,7 @@ def handle_editable_install_mode(is_editable=True):
             os.symlink(src, dst)
 
 
-submodules = (Module(name="AscendNPU-IR", url="https://gitcode.com/Ascend/AscendNPU-IR.git", commit_id="4c304921",
+submodules = (Module(name="AscendNPU-IR", url="git@gitee.com:XcoreSigma/FlagTree-AscendNPU-IR.git", commit_id="14a2209e666a5c4e124d90f3917e154874b98109",
                      dst_path=os.path.join(flagtree_submodule_dir, "ascend/AscendNPU-IR")), )
 
 

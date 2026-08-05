@@ -35,13 +35,17 @@ def _binary_op_type_checking(input: tl.tensor, other: tl.tensor, builder: ir.bui
     return semantic.binary_op_type_checking_impl(input, other, True, True)
 
 
-def copy(src, dst, shape: List[Union[tl.constexpr, int]], inter_no_alias: bool, builder: ir.builder):
+def copy(src, dst, shape: List[Union[tl.constexpr, int]], inter_no_alias: bool, cache_modifier: str,
+         builder: ir.builder):
     """
     Generate tt.copy(src, dst, shape) and return dst-like tensor.
     Lowering to hivm.load/hivm.store is done in MLIR pass.
     """
+    if cache_modifier not in ("", ".l2_disable"):
+        raise ValueError(f"Cache modifier {cache_modifier} not supported")
     shape = [scalar_constant(x, tl.int32, builder) for x in shape]
-    builder.create_dsa_copy(src.handle, dst.handle, [s.handle for s in shape], inter_no_alias)
+    builder.create_dsa_copy(src.handle, dst.handle, [s.handle for s in shape], inter_no_alias,
+                            cache_modifier == ".l2_disable")
 
 
 def add(input: tl.tensor, other: tl.tensor, result: tl.tensor, builder: ir.builder):

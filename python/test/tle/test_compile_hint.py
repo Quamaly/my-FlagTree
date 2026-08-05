@@ -19,6 +19,11 @@ BLOCK_N = 128
 BLOCK_K = 128
 
 
+def test_l2_cache_mode_constants_are_exported():
+    assert tle.dsa.ascend.L2_CACHE_MODE_NORMAL == 0
+    assert tle.dsa.ascend.L2_CACHE_MODE_DISABLE == 4
+
+
 @triton.jit
 def matmul_ref(mat_a, mat_b, mat_c, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr, BLOCK_M: tl.constexpr,
                BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr):
@@ -43,6 +48,83 @@ def matmul_ref(mat_a, mat_b, mat_c, M: tl.constexpr, N: tl.constexpr, K: tl.cons
     c_offset = (m_start + tl.arange(0, BLOCK_M))[:, None] * N + (n_start + tl.arange(0, BLOCK_N))[None, :]
     c_mask = ((m_start + tl.arange(0, BLOCK_M))[:, None] < M) & ((n_start + tl.arange(0, BLOCK_N))[None, :] < N)
     tl.store(mat_c + c_offset, acc.to(tl.float16), mask=c_mask)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# l2_cache_mode
+# ═══════════════════════════════════════════════════════════════════════════════
+@triton.jit
+def triton_compile_hint_l2_cache_mode(mat_a, mat_b, mat_c, M: tl.constexpr, N: tl.constexpr, K: tl.constexpr,
+                                      BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr):
+    pid = tl.program_id(0)
+    num_blocks_n = triton.cdiv(N, BLOCK_N)
+    block_m = pid // num_blocks_n
+    block_n = pid % num_blocks_n
+
+    m_start = block_m * BLOCK_M
+    n_start = block_n * BLOCK_N
+
+    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+    for k_start in range(0, K, BLOCK_K):
+        a_offset = (m_start + tl.arange(0, BLOCK_M))[:, None] * K + (k_start + tl.arange(0, BLOCK_K))[None, :]
+        a_mask = ((m_start + tl.arange(0, BLOCK_M))[:, None] < M) & ((k_start + tl.arange(0, BLOCK_K))[None, :] < K)
+        b_offset = (k_start + tl.arange(0, BLOCK_K))[:, None] * N + (n_start + tl.arange(0, BLOCK_N))[None, :]
+        b_mask = ((k_start + tl.arange(0, BLOCK_K))[:, None] < K) & ((n_start + tl.arange(0, BLOCK_N))[None, :] < N)
+
+        a_block = tl.load(mat_a + a_offset, mask=a_mask, other=0.0)
+        b_ptrs = mat_b + b_offset
+        tl.compile_hint(b_ptrs, "l2_cache_mode", tle.dsa.ascend.L2_CACHE_MODE_DISABLE)
+        b_block = tl.load(b_ptrs, mask=b_mask, other=0.0)
+        acc = tl.dot(a_block, b_block, acc)
+
+    c_offset = (m_start + tl.arange(0, BLOCK_M))[:, None] * N + (n_start + tl.arange(0, BLOCK_N))[None, :]
+    c_mask = ((m_start + tl.arange(0, BLOCK_M))[:, None] < M) & ((n_start + tl.arange(0, BLOCK_N))[None, :] < N)
+    tl.store(mat_c + c_offset, acc.to(tl.float16), mask=c_mask)
+
+
+def test_l2_cache_mode_disable_matmul():
+    M, N, K = 256, 256, 256
+    BLOCK_M, BLOCK_N, BLOCK_K = 64, 64, 64
+    dtype = torch.float16
+
+    mat_a = torch.randn((M, K), dtype=dtype).npu()
+    mat_b = torch.randn((K, N), dtype=dtype).npu()
+    out = torch.empty((M, N), dtype=dtype, device=DEVICE)
+
+    num_blocks_m = triton.cdiv(M, BLOCK_M)
+    num_blocks_n = triton.cdiv(N, BLOCK_N)
+    grid = (num_blocks_m * num_blocks_n, )
+
+    compiled = triton_compile_hint_l2_cache_mode.warmup(
+        mat_a,
+        mat_b,
+        out,
+        M,
+        N,
+        K,
+        BLOCK_M=BLOCK_M,
+        BLOCK_N=BLOCK_N,
+        BLOCK_K=BLOCK_K,
+        grid=grid,
+    )
+    ttir = compiled.asm["ttir"]
+    assert ttir.count("l2_cache_mode = 4 : i32") == 1
+    assert "annotation.mark %b_ptrs" in ttir
+    triton_compile_hint_l2_cache_mode[grid](
+        mat_a,
+        mat_b,
+        out,
+        M,
+        N,
+        K,
+        BLOCK_M=BLOCK_M,
+        BLOCK_N=BLOCK_N,
+        BLOCK_K=BLOCK_K,
+    )
+
+    expected = torch.matmul(mat_a, mat_b)
+    torch.testing.assert_close(out, expected, rtol=1e-2, atol=1e-2)
+    print("PASSED result check for l2_cache_mode matmul")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -660,6 +742,8 @@ def test_bitwise_mask():
 
 
 if __name__ == "__main__":
+    test_l2_cache_mode_constants_are_exported()
+    test_l2_cache_mode_disable_matmul()
     test_may_discrete_ub_overflow()
     test_dot_pad_only_k()
     test_tile_mix_cube_num()
